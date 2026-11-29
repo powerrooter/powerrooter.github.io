@@ -308,6 +308,23 @@
       max-height: 36vh;
       overflow: auto;
     }
+    #formError button { width: 100%; min-height: 48px; margin-top: 10px; border-radius: 12px; }
+    #sendStatus {
+      display: none;
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(78px + env(safe-area-inset-bottom));
+      z-index: 46;
+      background: #fff;
+      border: 1px solid var(--navy);
+      color: var(--navy);
+      border-radius: 12px;
+      padding: 12px;
+      font-weight: 800;
+    }
+    #sendStatus.show { display: block; }
+    #sendFrame { position: fixed; width: 1px; height: 1px; border: 0; left: -20px; top: 0; opacity: 0; }
     #toast {
       display: none;
       position: fixed;
@@ -410,10 +427,12 @@
         <button id="printBtn" type="button">Print</button>
         <button id="clearBtn" type="button">Clear form</button>
       </div>
-      <p class="fine">Due every Sunday before 9:00 AM ET. Submit sends the report and the 6 van photos to office@powerrooter.com.</p>
+      <p class="fine">Due every Sunday before 9:00 AM ET. Submit sends the report and the 6 van photos to office@powerrooter.com. Stay on this page until it says the checklist was sent.</p>
     </section>
   </div>
   <div id="formError" role="alert"></div>
+  <div id="sendStatus" role="status"></div>
+  <iframe name="sendFrame" id="sendFrame" title="Office email"></iframe>
   <div id="toast">Report copied.</div>
   <div class="dock">
     <div class="dock-inner">
@@ -464,6 +483,7 @@
       save(state);
     }
     let step = 1;
+    let sending = false;
     let filter = "all";
     let showCountErrors = false;
     const catOpen = new Map();
@@ -859,6 +879,7 @@
       return false;
     }
     function showStep(n, keepScroll) {
+      if (sending) return;
       step = n;
       document.querySelectorAll(".panel").forEach((panel) => panel.classList.toggle("on", Number(panel.dataset.step) === n));
       document.querySelectorAll("#steps button").forEach((btn) => {
@@ -899,13 +920,34 @@
         img.src = url;
       });
     }
+    function withTimeout(promise, ms, message) {
+      return new Promise(function (resolve, reject) {
+        let settled = false;
+        const timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          reject(new Error(message));
+        }, ms);
+        Promise.resolve(promise).then(function (value) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        }, function (err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+    }
     async function compressImage(file, maxSide, quality) {
       let source = null, w = 0, h = 0, revoke = null;
       try {
-        source = await createImageBitmap(file, { imageOrientation: "from-image" });
+        source = await withTimeout(createImageBitmap(file, { imageOrientation: "from-image" }), 15000, "photo");
         w = source.width; h = source.height;
       } catch (e) {
-        const r = await loadImage(file);
+        const r = await withTimeout(loadImage(file), 15000, "photo");
         source = r.img; w = r.img.naturalWidth; h = r.img.naturalHeight; revoke = r.url;
       }
       try {
@@ -918,8 +960,9 @@
         ctx.fillStyle = "#fff";
         ctx.fillRect(0, 0, cw, ch);
         ctx.drawImage(source, 0, 0, cw, ch);
-        const blob = await new Promise(function (res) { canvas.toBlob(res, "image/jpeg", quality); });
-        if (!blob) throw new Error("encode failed");
+        const blob = await withTimeout(new Promise(function (res, rej) {
+          canvas.toBlob(function (b) { if (b) res(b); else rej(new Error("encode failed")); }, "image/jpeg", quality);
+        }), 15000, "photo");
         return blob;
       } finally {
         if (source && source.close) source.close();
@@ -995,8 +1038,51 @@
         renderSlot(s);
       });
     }
-    function hideError() { const e = $("formError"); e.style.display = "none"; e.textContent = ""; }
-    function showError(msg) { const e = $("formError"); e.textContent = msg; e.style.display = "block"; }
+    function hideError() {
+      const e = $("formError");
+      e.style.display = "none";
+      e.textContent = "";
+    }
+    function showError(msg) {
+      const e = $("formError");
+      e.textContent = "";
+      const text = document.createElement("div");
+      text.textContent = msg;
+      e.appendChild(text);
+      e.style.display = "block";
+    }
+    function showFail(msg) {
+      const e = $("formError");
+      e.textContent = "";
+      const text = document.createElement("div");
+      text.textContent = msg;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "primary";
+      retry.textContent = "Retry";
+      retry.addEventListener("click", () => submitReport());
+      e.appendChild(text);
+      e.appendChild(retry);
+      e.style.display = "block";
+    }
+    function setStatus(msg) {
+      const node = $("sendStatus");
+      node.textContent = msg || "";
+      node.classList.toggle("show", !!msg);
+    }
+    function setSendingUi(active, label) {
+      sending = active;
+      $("submitBtn").disabled = active;
+      $("nextBtn").disabled = active;
+      $("backBtn").disabled = active || step === 1;
+      if (active && label) {
+        $("submitBtn").textContent = label;
+        if (step === 4) $("nextBtn").textContent = label;
+      } else {
+        $("submitBtn").textContent = "Submit";
+        $("nextBtn").textContent = step === 4 ? "Submit" : "Continue";
+      }
+    }
     function missingFields() {
       const missing = [];
       if (!(state.name || "").trim()) missing.push("Which mechanic");
@@ -1029,6 +1115,7 @@
       } catch (e) { return false; }
     }
     async function submitReport() {
+      if (sending) return;
       persist();
       const name = (state.name || "").trim();
       const date = (state.date || "").trim();
@@ -1068,26 +1155,32 @@
       hideError();
       const c = counts();
       if (c.checked < c.total && !confirm("You still have " + (c.total - c.checked) + " items not checked. Submit anyway?")) return;
-      const btn = $("submitBtn");
-      const next = $("nextBtn");
-      const oldLabel = btn.textContent;
-      const oldNext = next.textContent;
-      btn.disabled = true;
-      next.disabled = true;
-      btn.textContent = "Preparing photos…";
-      next.textContent = "Preparing photos…";
-      if (!(await shrinkPhotosIfNeeded())) {
-        btn.disabled = false; next.disabled = false; btn.textContent = oldLabel; next.textContent = oldNext;
-        showError("The photos are too large to send together (limit 10 MB). Please retake them with the Camera button.");
+      hideError();
+      setStatus("Preparing photos…");
+      setSendingUi(true, "Preparing photos…");
+      let shrunk = false;
+      try {
+        shrunk = await withTimeout(shrinkPhotosIfNeeded(), 40000, "The photos took too long to prepare.");
+      } catch (err) {
+        setSendingUi(false);
+        setStatus("");
+        showFail("The photos took too long to prepare. Your answers are still saved on this phone. Tap Retry.");
+        return;
+      }
+      if (!shrunk) {
+        setSendingUi(false);
+        setStatus("");
+        showFail("The photos are too large to send together (limit 10 MB). Please retake them with the Camera button. Your answers are still saved on this phone.");
         return;
       }
       if (!canSetFileInputs()) {
-        btn.disabled = false; next.disabled = false; btn.textContent = oldLabel; next.textContent = oldNext;
-        showError("This browser is too old to attach the photos. Please update your phone (Safari or Chrome) and try again, or use Copy report and text the photos to the office.");
+        setSendingUi(false);
+        setStatus("");
+        showFail("This browser is too old to attach the photos. Please update your phone (Safari or Chrome) and try again, or use Copy report and text the photos to the office. Your answers are still saved on this phone.");
         return;
       }
-      btn.textContent = "Sending…";
-      next.textContent = "Sending…";
+      setStatus("Sending the 6 photos to the office. Stay on this page.");
+      setSendingUi(true, "Sending…");
       const lessLines = [];
       const moreLines = [];
       ITEMS.forEach(function (it, i) {
@@ -1108,10 +1201,7 @@
         "More than listed": moreLines.length ? moreLines.join("\n") : "None"
       };
       if (/^https?:$/.test(location.protocol)) {
-        const back = new URL(location.href);
-        back.hash = "";
-        back.searchParams.set("sent", "1");
-        payload._next = back.toString();
+        payload._next = new URL("sent.html", location.href).toString();
       }
       const form = document.createElement("form");
       form.method = "POST";
@@ -1135,11 +1225,64 @@
         input.files = dt.files;
         form.appendChild(input);
       });
+      form.target = "sendFrame";
       document.body.appendChild(form);
       window.__lastSubmitForm = form;
-      if (window.__PR_TEST_NO_SUBMIT) { btn.disabled = false; next.disabled = false; btn.textContent = oldLabel; next.textContent = oldNext; return form; }
       postChecklist(name, date, van);
-      form.submit();
+      let result;
+      try {
+        result = await withTimeout(sendOfficeEmail(form), window.__PR_SEND_TIMEOUT_MS || 90000, "The office email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+      } catch (err) {
+        result = { ok: false, error: err.message || "The office email didn't finish. Your answers are still saved on this phone. Tap Retry." };
+      }
+      if (!result || !result.ok) {
+        setSendingUi(false);
+        setStatus("");
+        showFail((result && result.error) || "The office email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+        return;
+      }
+      finishSent();
+    }
+    function sendOfficeEmail(form) {
+      if (window.__PR_TEST_SEND) return Promise.resolve(window.__PR_TEST_SEND(form));
+      return new Promise(function (resolve) {
+        const frame = $("sendFrame");
+        let done = false;
+        function finish(result) {
+          if (done) return;
+          done = true;
+          frame.removeEventListener("load", onLoad);
+          resolve(result);
+        }
+        function onLoad() {
+          try {
+            const href = frame.contentWindow.location.href || "";
+            if (href.indexOf("sent.html") !== -1) finish({ ok: true });
+          } catch (e) { /* still on the email service */ }
+        }
+        frame.addEventListener("load", onLoad);
+        try { form.submit(); } catch (err) {
+          finish({ ok: false, error: "The office email didn't start. Your answers are still saved on this phone. Tap Retry." });
+        }
+      });
+    }
+    function finishSent() {
+      const keptVan = (state.van || "").trim();
+      state = defaultState();
+      if (keptVan) state.van = keptVan;
+      if (PARAM_MECHANIC) state.name = PARAM_MECHANIC;
+      save(state);
+      PHOTO_SLOTS.forEach(function (s) {
+        if (photos[s.id] && photos[s.id].url) URL.revokeObjectURL(photos[s.id].url);
+        delete photos[s.id];
+        renderSlot(s);
+      });
+      setSendingUi(false);
+      setStatus("");
+      hideError();
+      $("sentBanner").style.display = "block";
+      showStep(1);
+      renderList(false);
     }
     const STOCK_API_URL = "https://script.google.com/macros/s/AKfycbzmF5ifybYu5rBY5BpRdhgDS22-wLWB-l_vK2sW47ThvBbQ4jTyoo0qnPDZGOqwPE8t2A/exec";
     const CHECKLIST_KEY = "pr-checklist-2026";
@@ -1170,10 +1313,12 @@
             note: row.note || ""
           };
         });
+        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 20000);
         fetch(STOCK_API_URL, {
           method: "POST",
           mode: "no-cors",
-          keepalive: true,
+          signal: ctrl ? ctrl.signal : undefined,
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
             action: "CHECKLIST",
@@ -1183,7 +1328,7 @@
             van: van,
             items: items
           })
-        }).catch(function () {});
+        }).catch(function () {}).then(function () { clearTimeout(timer); });
       } catch (e) {}
     }
     function orderChecklistItems(rows) {
@@ -1260,6 +1405,7 @@
     $("collapseAll").addEventListener("click", () => setAllSections(false));
     $("backBtn").addEventListener("click", () => { if (step > 1) showStep(step - 1); });
     $("nextBtn").addEventListener("click", () => {
+      if (sending) return;
       if (step === 4) { submitReport(); return; }
       if (step === 1 && !canLeave(1)) return;
       showStep(step + 1);
@@ -1272,7 +1418,7 @@
         showStep(n);
       });
     });
-    $("submitBtn").addEventListener("click", submitReport);
+    $("submitBtn").addEventListener("click", () => { if (!sending) submitReport(); });
     $("copyBtn").addEventListener("click", () => {
       const text = reportText();
       const toast = $("toast");
