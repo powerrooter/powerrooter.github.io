@@ -451,19 +451,24 @@
     // One storage key per mechanic so two mechanics on a shared phone don't overwrite each other.
     // ?mechanic=Chris -> "pr-van-checklist-chris-v1" (same key the old Chris-only copy used).
     const KEY = PARAM_MECHANIC && slug(PARAM_MECHANIC) ? "pr-van-checklist-" + slug(PARAM_MECHANIC) + "-v1" : "pr-van-checklist-v1";
-    function localISODate(d) {
-      const z = (n) => String(n).padStart(2, "0");
-      return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate());
+    function todayET() {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).formatToParts(new Date());
+      const get = (type) => parts.find((part) => part.type === type).value;
+      return get("year") + "-" + get("month") + "-" + get("day");
     }
     function load() {
       try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; }
     }
     function save(state) { localStorage.setItem(KEY, JSON.stringify(state)); }
     function defaultState() {
-      const iso = localISODate(new Date());
       return {
         name: PARAM_MECHANIC || "",
-        date: iso,
+        date: todayET(),
         van: PARAM_VAN || "",
         rows: ITEMS.map(() => ({ status: "", actual: "", note: "" }))
       };
@@ -473,15 +478,15 @@
       const fresh = defaultState();
       state.rows = fresh.rows.map((row, i) => state.rows && state.rows[i] ? state.rows[i] : row);
     }
-    if (!state.date) state.date = defaultState().date;
     if (PARAM_MECHANIC) state.name = PARAM_MECHANIC;
     if (PARAM_VAN) state.van = PARAM_VAN;
     if (JUST_SENT) {
       const keptVan = state.van;
       state = defaultState();
       if (keptVan) state.van = keptVan;
-      save(state);
     }
+    state.date = todayET();
+    save(state);
     let step = 1;
     let sending = false;
     let filter = "all";
