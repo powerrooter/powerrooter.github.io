@@ -216,12 +216,17 @@
     .slot.done { border: 1px solid var(--green); }
     .slot.missing { border: 2px solid var(--red); background: var(--red-pale); }
     .slot .slot-title { font-weight: 800; }
+    .slot .slot-help { margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.3; font-weight: 600; }
+    .slot .slot-warn { margin: 0; color: #E41F2C; font-size: .75rem; line-height: 1.3; font-weight: 800; }
+    .slot.cargo { border: 2px solid #E41F2C; background: #FEECEC; }
+    .slot.cargo .slot-title { color: #E41F2C; }
+    .slot.cargo.done, .slot.cargo.missing { border: 2px solid #E41F2C; background: #FEECEC; }
     .slot .thumb, .slot .thumb-empty {
       width: 100%;
       aspect-ratio: 4 / 3;
       object-fit: cover;
       border-radius: 10px;
-      background: var(--navy-pale);
+      background: #E6E8ED;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -229,6 +234,8 @@
       text-align: center;
       font-size: .8rem;
     }
+    .slot .thumb-empty svg { width: 78%; height: 78%; }
+    .slot.cargo .thumb-empty { background: #fff; }
     .slot .slot-status { font-size: .75rem; color: var(--muted); min-height: 1em; }
     .slot .slot-btns { display: flex; gap: 6px; }
     .slot .slot-btns label {
@@ -905,13 +912,16 @@
       if (n === 4) renderReview();
       if (!keepScroll) window.scrollTo(0, 0);
     }
+    function guideSvg(body) {
+      return '<svg viewBox="0 0 80 56" aria-hidden="true" fill="none" stroke="#252F68" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
+    }
     const PHOTO_SLOTS = [
-      { id: "exterior-front", group: "exterior", label: "Front" },
-      { id: "exterior-back", group: "exterior", label: "Back" },
-      { id: "exterior-driver-side", group: "exterior", label: "Driver side" },
-      { id: "exterior-passenger-side", group: "exterior", label: "Passenger side" },
-      { id: "interior-cab-dashboard", group: "interior", label: "Cab / dashboard" },
-      { id: "interior-cargo-shelves", group: "interior", label: "Cargo area / shelves" }
+      { id: "exterior-front", group: "exterior", label: "Front", help: "Stand in front. Whole front of the van and plate.", guide: guideSvg('<rect x="22" y="8" width="36" height="34" rx="3"/><path d="M28 16 h24 v10 h-24 z"/><circle cx="30" cy="34" r="2" fill="#252F68" stroke="none"/><circle cx="50" cy="34" r="2" fill="#252F68" stroke="none"/><rect x="34" y="31" width="12" height="7" rx="1"/>') },
+      { id: "exterior-back", group: "exterior", label: "Back", help: "Stand behind. Whole back of the van and plate.", guide: guideSvg('<rect x="22" y="8" width="36" height="34" rx="3"/><path d="M40 14 v22"/><rect x="34" y="30" width="12" height="7" rx="1"/>') },
+      { id: "exterior-driver-side", group: "exterior", label: "Driver side", help: "Whole driver side, front to back.", guide: guideSvg('<path d="M8 34 h16 l8-12 h26 v12 h8"/><circle cx="24" cy="36" r="4"/><circle cx="54" cy="36" r="4"/><path d="M16 46 h36"/><path d="M46 42 l6 4 l-6 4"/>') },
+      { id: "exterior-passenger-side", group: "exterior", label: "Passenger side", help: "Whole passenger side, front to back.", guide: guideSvg('<path d="M72 34 h-16 l-8-12 h-26 v12 h-8"/><circle cx="56" cy="36" r="4"/><circle cx="26" cy="36" r="4"/><path d="M64 46 h-36"/><path d="M34 42 l-6 4 l6 4"/>') },
+      { id: "interior-cab-dashboard", group: "interior", label: "Cab / dashboard", help: "Dashboard with mileage and warning lights showing.", guide: guideSvg('<rect x="8" y="16" width="64" height="26" rx="4"/><circle cx="28" cy="29" r="7"/><circle cx="50" cy="29" r="7"/><path d="M28 29 l4-4"/><path d="M50 29 l4-3"/><circle cx="64" cy="22" r="1.6" fill="#252F68" stroke="none"/><circle cx="69" cy="22" r="1.6" fill="#252F68" stroke="none"/>') },
+      { id: "interior-cargo-shelves", group: "interior", label: "Cargo area / shelves", tile: "Cargo shelves and parts", help: "Open the back doors. Show all shelves and parts.", warn: "Not the dashboard.", cargo: true, guide: guideSvg('<rect x="26" y="10" width="28" height="34" rx="2"/><path d="M26 14 L12 20 v18 l14 4"/><path d="M54 14 L68 20 v18 l-14 4"/><path d="M32 22 h16"/><path d="M32 29 h16"/><path d="M32 36 h16"/>') }
     ];
     const MAX_TOTAL_BYTES = 9 * 1024 * 1024;
     const photos = {};
@@ -992,7 +1002,7 @@
       } else {
         const d = document.createElement("div");
         d.className = "thumb-empty";
-        d.textContent = "No photo yet";
+        d.innerHTML = s.guide;
         box.appendChild(d);
       }
       el.querySelector(".cam").firstChild.nodeValue = p ? "Retake" : "Camera";
@@ -1024,17 +1034,21 @@
     function buildSlots() {
       PHOTO_SLOTS.forEach(function (s) {
         const el = document.createElement("div");
-        el.className = "slot";
+        el.className = "slot" + (s.cargo ? " cargo" : "");
         el.dataset.slot = s.id;
         el.innerHTML =
           '<div class="slot-title"></div>' +
+          '<p class="slot-help"></p>' +
+          (s.warn ? '<p class="slot-warn"></p>' : '') +
           '<div class="thumb-wrap"></div>' +
           '<div class="slot-btns">' +
             '<label class="cam">Camera<input type="file" accept="image/*" capture="environment" /></label>' +
             '<label class="lib">Library<input type="file" accept="image/*" /></label>' +
           '</div>' +
           '<div class="slot-status"></div>';
-        el.querySelector(".slot-title").textContent = s.label;
+        el.querySelector(".slot-title").textContent = s.tile || s.label;
+        el.querySelector(".slot-help").textContent = s.help;
+        if (s.warn) el.querySelector(".slot-warn").textContent = s.warn;
         el.querySelectorAll('input[type="file"]').forEach(function (inp) {
           inp.setAttribute("aria-label", slotTitle(s));
           inp.addEventListener("change", function () { handlePhoto(s, inp); });
