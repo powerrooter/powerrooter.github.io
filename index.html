@@ -514,11 +514,17 @@
       if (val === "Less") return row.status === "Less" && String(row.actual) !== "0";
       return row.status === val;
     }
+    function blurIfInput(node) {
+      const active = document.activeElement;
+      if (!active || !node || !node.contains(active)) return;
+      const tag = active.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") active.blur();
+    }
     function markNone(i) {
       state.rows[i].status = "Less";
       state.rows[i].actual = "0";
       save(state);
-      renderList(true);
+      paintChoice(i);
     }
     function setStatus(i, status) {
       const listed = ITEMS[i].qty;
@@ -531,18 +537,36 @@
         state.rows[i].actual = "";
       }
       save(state);
-      renderList(true);
+      paintChoice(i);
     }
     function paintCard(card, i) {
       const row = state.rows[i];
+      const input = card.querySelector(".actual");
+      const hideCount = row.status === "Exact" || isChoice(row, "None");
+      if (hideCount && input && document.activeElement === input) input.blur();
       card.classList.remove("exact", "less", "more");
       if (row.status) card.classList.add(row.status.toLowerCase());
       card.classList.toggle("need-count", showCountErrors && countMissing(row));
       card.querySelectorAll(".choices button").forEach((b) => b.classList.toggle("on", isChoice(row, b.dataset.val)));
+      if (input && document.activeElement !== input) input.value = row.actual == null ? "" : String(row.actual);
       const qtyRow = card.querySelector(".qty-row");
       const stepper = card.querySelector(".stepper");
       if (qtyRow) qtyRow.classList.toggle("show", row.status === "Less" || row.status === "More");
       if (stepper) stepper.classList.toggle("off", isChoice(row, "None"));
+    }
+    function paintChoice(i) {
+      const card = document.querySelector('[data-index="' + i + '"]');
+      const show = sectionVisible(state.rows[i]);
+      if ((card && !show) || (!card && show)) {
+        blurIfInput($("list"));
+        renderList(true);
+        return;
+      }
+      if (!card) return;
+      blurIfInput(card);
+      paintCard(card, i);
+      refreshSection(ITEMS[i].section);
+      renderSummary();
     }
     function refreshSection(section) {
       const det = [...document.querySelectorAll("details.cat")].find((node) => node.dataset.section === section);
@@ -571,14 +595,7 @@
         else state.rows[i].status = "More";
       }
       save(state);
-      const card = document.querySelector('[data-index="' + i + '"]');
-      if (card) {
-        paintCard(card, i);
-        const input = card.querySelector(".actual");
-        if (input && document.activeElement !== input) input.value = state.rows[i].actual || "";
-      }
-      refreshSection(ITEMS[i].section);
-      renderSummary();
+      paintChoice(i);
     }
     function bump(i, dir) {
       const listed = Number(ITEMS[i].qty);
@@ -596,7 +613,24 @@
         }
       });
       save(state);
-      renderList(true);
+      const det = [...document.querySelectorAll("details.cat")].find((node) => node.dataset.section === section);
+      const shown = det ? [...det.querySelectorAll(".item")].map((card) => Number(card.dataset.index)) : [];
+      const next = [];
+      ITEMS.forEach((it, i) => { if (it.section === section && sectionVisible(state.rows[i])) next.push(i); });
+      const same = shown.length === next.length && shown.every((index, n) => index === next[n]);
+      if (!same) {
+        blurIfInput($("list"));
+        renderList(true);
+        return;
+      }
+      shown.forEach((i) => {
+        const card = document.querySelector('[data-index="' + i + '"]');
+        if (!card) return;
+        blurIfInput(card);
+        paintCard(card, i);
+      });
+      refreshSection(section);
+      renderSummary();
     }
     function counts() {
       let exact = 0, less = 0, more = 0, checked = 0;
@@ -643,6 +677,7 @@
       $("van").value = state.van || "";
       renderSummary();
       const root = $("list");
+      blurIfInput(root);
       root.textContent = "";
       const stats = new Map();
       ITEMS.forEach((it, i) => {
@@ -1084,7 +1119,7 @@
       e.appendChild(retry);
       e.style.display = "block";
     }
-    function setStatus(msg) {
+    function setSendStatus(msg) {
       const node = $("sendStatus");
       node.textContent = msg || "";
       node.classList.toggle("show", !!msg);
@@ -1175,30 +1210,30 @@
       const c = counts();
       if (c.checked < c.total && !confirm("You still have " + (c.total - c.checked) + " items not checked. Submit anyway?")) return;
       hideError();
-      setStatus("Preparing photos…");
+      setSendStatus("Preparing photos…");
       setSendingUi(true, "Preparing photos…");
       let shrunk = false;
       try {
         shrunk = await withTimeout(shrinkPhotosIfNeeded(), 40000, "The photos took too long to prepare.");
       } catch (err) {
         setSendingUi(false);
-        setStatus("");
+        setSendStatus("");
         showFail("The photos took too long to prepare. Your answers are still saved on this phone. Tap Retry.");
         return;
       }
       if (!shrunk) {
         setSendingUi(false);
-        setStatus("");
+        setSendStatus("");
         showFail("The photos are too large to send together (limit 10 MB). Please retake them with the Camera button. Your answers are still saved on this phone.");
         return;
       }
       if (!canSetFileInputs()) {
         setSendingUi(false);
-        setStatus("");
+        setSendStatus("");
         showFail("This browser is too old to attach the photos. Please update your phone (Safari or Chrome) and try again, or use Copy report and text the photos to the office. Your answers are still saved on this phone.");
         return;
       }
-      setStatus("Sending the 6 photos to the office. Stay on this page.");
+      setSendStatus("Sending the 6 photos to the office. Stay on this page.");
       setSendingUi(true, "Sending…");
       const lessLines = [];
       const moreLines = [];
@@ -1256,7 +1291,7 @@
       }
       if (!result || !result.ok) {
         setSendingUi(false);
-        setStatus("");
+        setSendStatus("");
         showFail((result && result.error) || "The office email didn't finish. Your answers are still saved on this phone. Tap Retry.");
         return;
       }
@@ -1297,7 +1332,7 @@
         renderSlot(s);
       });
       setSendingUi(false);
-      setStatus("");
+      setSendStatus("");
       hideError();
       $("sentBanner").style.display = "block";
       showStep(1);
