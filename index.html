@@ -497,6 +497,7 @@
     let step = 1;
     let sending = false;
     let reportDelivered = false;
+    let sendWindow = null;
     let filter = "all";
     let showCountErrors = false;
     const catOpen = new Map();
@@ -1106,7 +1107,12 @@
       e.appendChild(text);
       e.style.display = "block";
     }
+    function closeSendWindow() {
+      try { if (sendWindow && !sendWindow.closed) sendWindow.close(); } catch (e) {}
+      sendWindow = null;
+    }
     function showFail(msg, retryLabel) {
+      closeSendWindow();
       const e = $("formError");
       e.textContent = "";
       const text = document.createElement("div");
@@ -1210,6 +1216,13 @@
       hideError();
       const c = counts();
       if (c.checked < c.total && !confirm("You still have " + (c.total - c.checked) + " items not checked. Submit anyway?")) return;
+      if (!window.__PR_TEST_REPORT && !window.__PR_TEST_PHOTOS) {
+        if (!sendWindow || sendWindow.closed) sendWindow = window.open("about:blank", "prSend");
+        if (!sendWindow) {
+          showFail("Allow pop-up windows for this page, then tap Retry. Your answers are still saved on this phone.");
+          return;
+        }
+      }
       hideError();
       setSendingUi(true, "Sending…");
       if (!reportAlreadyDelivered()) {
@@ -1289,6 +1302,7 @@
       });
     }
     function finishSent() {
+      closeSendWindow();
       const delivered = deliveryKey();
       const keptVan = (state.van || "").trim();
       state = defaultState();
@@ -1442,7 +1456,7 @@
         form.enctype = "multipart/form-data";
         form.acceptCharset = "UTF-8";
         form.style.display = "none";
-        form.target = "sendFrame";
+        form.target = "prSend";
         const payload = Object.assign({}, fields, { _next: sentUrl() });
         Object.keys(payload).forEach(function (key) {
           const input = document.createElement("textarea");
@@ -1463,25 +1477,28 @@
         });
         document.body.appendChild(form);
         window.__lastSubmitForm = form;
-        const frame = $("sendFrame");
+        if (!sendWindow || sendWindow.closed) {
+          resolve({ ok: false, error: "Allow pop-up windows for this page, then tap Retry. Your answers are still saved on this phone." });
+          return;
+        }
         let done = false;
         const timer = setTimeout(function () { finish({ ok: false, error: timeoutMessage }); }, timeoutMs);
         function finish(result) {
           if (done) return;
           done = true;
           clearTimeout(timer);
-          frame.removeEventListener("load", onLoad);
           resolve(result);
         }
-        function onLoad() {
+        const watch = setInterval(function () {
+          if (done) { clearInterval(watch); return; }
+          if (!sendWindow || sendWindow.closed) { clearInterval(watch); finish({ ok: false, error: "The send window was closed. Your answers are still saved on this phone. Tap Retry." }); return; }
           try {
-            const href = frame.contentWindow.location.href || "";
-            if (href.indexOf("sent.html") !== -1) finish({ ok: true });
+            const href = sendWindow.location.href || "";
+            if (href.indexOf("sent.html") !== -1) { clearInterval(watch); finish({ ok: true }); }
           } catch (e) { /* still on the email service */ }
-        }
-        frame.addEventListener("load", onLoad);
+        }, 400);
         try { form.submit(); }
-        catch (err) { finish({ ok: false, error: timeoutMessage }); }
+        catch (err) { clearInterval(watch); finish({ ok: false, error: timeoutMessage }); }
       });
     }
     function photoFields(name, date, van) {
