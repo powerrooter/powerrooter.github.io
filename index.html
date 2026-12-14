@@ -1226,7 +1226,7 @@
       hideError();
       setSendingUi(true, "Sending…");
       if (!reportAlreadyDelivered()) {
-        setSendStatus("Sending your checklist to the office…");
+        setSendStatus("Sending your checklist to the office. If a check appears in the other window, complete it.");
         const report = await deliverReport(name, date, van);
         if (!report.ok) {
           setSendingUi(false);
@@ -1236,7 +1236,7 @@
         }
         markReportDelivered();
       }
-      setSendStatus("The office has your checklist. Sending the 6 photos…");
+      setSendStatus("The office has your checklist. Sending the 6 photos. If a check appears in the other window, complete it.");
       let prepared = false;
       try {
         prepared = await withTimeout(shrinkPhotosIfNeeded(), 40000, "The photos took too long to prepare.");
@@ -1415,10 +1415,7 @@
         email = { ok: false, error: err.message };
       }
       if (email.ok) return { ok: true, via: "formsubmit" };
-      if (sheet && sheet.ok === true && sheet.emailed === false) {
-        return { ok: false, error: "The office email isn't authorized yet. Your answers are still saved on this phone. Tap Retry." };
-      }
-      return { ok: false, error: (email && email.error) || (sheet && (sheet.emailError || sheet.error)) || "The checklist didn't reach the office. Your answers are still saved on this phone. Tap Retry." };
+      return { ok: false, error: (email && email.error) || (sheet && sheet.emailed === false && sheet.emailError) || (sheet && sheet.error) || "The checklist didn't reach the office. Your answers are still saved on this phone. Tap Retry." };
     }
     async function sendReportFormSubmit(name, date, van) {
       if (window.__PR_TEST_REPORT) return Promise.resolve(window.__PR_TEST_REPORT());
@@ -1441,7 +1438,7 @@
         if (response.ok && success) return { ok: true };
       } catch (err) { /* try the form post next */ }
       finally { clearTimeout(timer); }
-      return sendViaIframe(fields, [], window.__PR_REPORT_TIMEOUT_MS || 75000, "The checklist email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+      return sendViaIframe(fields, [], window.__PR_REPORT_TIMEOUT_MS || 180000, "The checklist email didn't finish. Your answers are still saved on this phone. Tap Retry.");
     }
     function sentUrl() {
       if (/^https?:$/.test(location.protocol) && /(^|\.)github\.io$/.test(location.hostname)) return new URL("sent.html", location.href).toString();
@@ -1548,7 +1545,7 @@
         if (response.ok && success) return { ok: true };
       } catch (err) { /* try the form post next */ }
       finally { clearTimeout(timer); }
-      return sendViaIframe(fields, slots, timeoutMs || 120000, "The photos took too long.");
+      return sendViaIframe(fields, slots, timeoutMs || 180000, "The photos took too long.");
     }
     async function sendPhotosBackup(name, date, van, slots, timeoutMs) {
       const payload = [];
