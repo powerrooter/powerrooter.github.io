@@ -496,6 +496,7 @@
     save(state);
     let step = 1;
     let sending = false;
+    let reportDelivered = false;
     let filter = "all";
     let showCountErrors = false;
     const catOpen = new Map();
@@ -958,7 +959,7 @@
       { id: "interior-cab-dashboard", group: "interior", label: "Cab / dashboard", help: "Dashboard with mileage and warning lights showing.", guide: guideSvg('<rect x="8" y="16" width="64" height="26" rx="4"/><circle cx="28" cy="29" r="7"/><circle cx="50" cy="29" r="7"/><path d="M28 29 l4-4"/><path d="M50 29 l4-3"/><circle cx="64" cy="22" r="1.6" fill="#252F68" stroke="none"/><circle cx="69" cy="22" r="1.6" fill="#252F68" stroke="none"/>') },
       { id: "interior-cargo-shelves", group: "interior", label: "Cargo area / shelves", tile: "Cargo shelves and parts", help: "Open the back doors. Show all shelves and parts.", warn: "Not the dashboard.", cargo: true, guide: guideSvg('<rect x="26" y="10" width="28" height="34" rx="2"/><path d="M26 14 L12 20 v18 l14 4"/><path d="M54 14 L68 20 v18 l-14 4"/><path d="M32 22 h16"/><path d="M32 29 h16"/><path d="M32 36 h16"/>') }
     ];
-    const MAX_TOTAL_BYTES = 9 * 1024 * 1024;
+    const MAX_TOTAL_BYTES = Math.floor(7.5 * 1024 * 1024);
     const photos = {};
     function slotTitle(s) { return (s.group === "exterior" ? "Exterior — " : "Interior — ") + s.label; }
     function loadImage(file) {
@@ -1052,7 +1053,7 @@
       status.textContent = "Processing…";
       let blob = null;
       try {
-        blob = await compressImage(file, 1600, 0.7);
+        blob = await compressImage(file, 1600, 0.75);
       } catch (e) {
         if (/^image\/(jpeg|png)$/i.test(file.type) && file.size < 1.5 * 1024 * 1024) blob = file;
         else {
@@ -1105,7 +1106,7 @@
       e.appendChild(text);
       e.style.display = "block";
     }
-    function showFail(msg) {
+    function showFail(msg, retryLabel) {
       const e = $("formError");
       e.textContent = "";
       const text = document.createElement("div");
@@ -1113,7 +1114,7 @@
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "primary";
-      retry.textContent = "Retry";
+      retry.textContent = retryLabel || "Retry";
       retry.addEventListener("click", () => submitReport());
       e.appendChild(text);
       e.appendChild(retry);
@@ -1149,7 +1150,7 @@
       return PHOTO_SLOTS.reduce(function (n, s) { return n + (photos[s.id] ? photos[s.id].blob.size : 0); }, 0);
     }
     async function shrinkPhotosIfNeeded() {
-      const steps = [[1280, 0.6], [1024, 0.55], [800, 0.5]];
+      const steps = [[1600, 0.75], [1280, 0.6], [1024, 0.55], [800, 0.45]];
       for (let i = 0; i < steps.length && totalPhotoBytes() > MAX_TOTAL_BYTES; i++) {
         for (const s of PHOTO_SLOTS) {
           const p = photos[s.id];
@@ -1210,92 +1211,59 @@
       const c = counts();
       if (c.checked < c.total && !confirm("You still have " + (c.total - c.checked) + " items not checked. Submit anyway?")) return;
       hideError();
-      setSendStatus("Preparing photos…");
-      setSendingUi(true, "Preparing photos…");
-      let shrunk = false;
-      try {
-        shrunk = await withTimeout(shrinkPhotosIfNeeded(), 40000, "The photos took too long to prepare.");
-      } catch (err) {
-        setSendingUi(false);
-        setSendStatus("");
-        showFail("The photos took too long to prepare. Your answers are still saved on this phone. Tap Retry.");
-        return;
-      }
-      if (!shrunk) {
-        setSendingUi(false);
-        setSendStatus("");
-        showFail("The photos are too large to send together (limit 10 MB). Please retake them with the Camera button. Your answers are still saved on this phone.");
-        return;
-      }
-      if (!canSetFileInputs()) {
-        setSendingUi(false);
-        setSendStatus("");
-        showFail("This browser is too old to attach the photos. Please update your phone (Safari or Chrome) and try again, or use Copy report and text the photos to the office. Your answers are still saved on this phone.");
-        return;
-      }
-      setSendStatus("Sending the 6 photos to the office. Stay on this page.");
       setSendingUi(true, "Sending…");
-      const lessLines = [];
-      const moreLines = [];
-      ITEMS.forEach(function (it, i) {
-        const phrase = needPhrase(it, state.rows[i] || {});
-        if (!phrase) return;
-        if ((state.rows[i] || {}).status === "Less") lessLines.push(phrase);
-        if ((state.rows[i] || {}).status === "More") moreLines.push(phrase);
-      });
-      const payload = {
-        _subject: "Weekly Van Inventory — " + name + " — " + van + " — " + date,
-        _template: "table",
-        _captcha: "false",
-        Mechanic: name,
-        Date: date,
-        "Van license plate": van,
-        Summary: name + ", van " + van + ", " + date + ". " + lessLines.length + " items short. " + moreLines.length + " over the listed amount.",
-        "What this van needs": lessLines.length ? lessLines.join("\n") : "Nothing short.",
-        "More than listed": moreLines.length ? moreLines.join("\n") : "None"
-      };
-      if (/^https?:$/.test(location.protocol)) {
-        payload._next = new URL("sent.html", location.href).toString();
+      if (!reportAlreadyDelivered()) {
+        setSendStatus("Sending your checklist to the office…");
+        const report = await deliverReport(name, date, van);
+        if (!report.ok) {
+          setSendingUi(false);
+          setSendStatus("");
+          showFail(report.error || "The checklist didn't reach the office. Your answers are still saved on this phone. Tap Retry.");
+          return;
+        }
+        markReportDelivered();
       }
-      const form = document.createElement("form");
-      form.method = "POST";
-      form.action = "https://formsubmit.co/office@powerrooter.com";
-      form.enctype = "multipart/form-data";
-      form.acceptCharset = "UTF-8";
-      form.style.display = "none";
-      Object.keys(payload).forEach(function (k) {
-        const t = document.createElement("textarea");
-        t.name = k;
-        t.value = payload[k];
-        form.appendChild(t);
-      });
-      PHOTO_SLOTS.forEach(function (s) {
-        const p = photos[s.id];
-        const input = document.createElement("input");
-        input.type = "file";
-        input.name = s.id;
-        const dt = new DataTransfer();
-        dt.items.add(new File([p.blob], s.id + ".jpg", { type: "image/jpeg" }));
-        input.files = dt.files;
-        form.appendChild(input);
-      });
-      form.target = "sendFrame";
-      document.body.appendChild(form);
-      window.__lastSubmitForm = form;
-      postChecklist(name, date, van);
-      let result;
+      setSendStatus("The office has your checklist. Sending the 6 photos…");
+      let prepared = false;
       try {
-        result = await withTimeout(sendOfficeEmail(form), window.__PR_SEND_TIMEOUT_MS || 90000, "The office email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+        prepared = await withTimeout(shrinkPhotosIfNeeded(), 40000, "The photos took too long to prepare.");
       } catch (err) {
-        result = { ok: false, error: err.message || "The office email didn't finish. Your answers are still saved on this phone. Tap Retry." };
-      }
-      if (!result || !result.ok) {
         setSendingUi(false);
         setSendStatus("");
-        showFail((result && result.error) || "The office email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+        showFail("The office has your checklist. The photos took too long to prepare. Tap Retry to send the photos.", "Retry photos");
+        return;
+      }
+      if (!prepared) {
+        setSendingUi(false);
+        setSendStatus("");
+        showFail("The office has your checklist. The photos are still too large to send. Tap Retry to try the photos again.", "Retry photos");
+        return;
+      }
+      let photosResult;
+      try {
+        photosResult = await sendPhotos(name, date, van);
+      } catch (err) {
+        photosResult = { ok: false, error: err.message || "The photos did not send." };
+      }
+      if (!photosResult || !photosResult.ok) {
+        setSendingUi(false);
+        setSendStatus("");
+        const which = photosResult && photosResult.failed && photosResult.failed.length ? " Still missing: " + photosResult.failed.join(", ") + "." : "";
+        showFail("The office has your checklist. The photos did not send." + which + " Tap Retry to send the photos.", "Retry photos");
         return;
       }
       finishSent();
+    }
+    function deliveryKey() {
+      return "pr-checklist-delivered:" + (state.van || "") + ":" + (state.date || "");
+    }
+    function reportAlreadyDelivered() {
+      if (reportDelivered) return true;
+      try { return sessionStorage.getItem(deliveryKey()) === "1"; } catch (e) { return false; }
+    }
+    function markReportDelivered() {
+      reportDelivered = true;
+      try { sessionStorage.setItem(deliveryKey(), "1"); } catch (e) {}
     }
     function sendOfficeEmail(form) {
       if (window.__PR_TEST_SEND) return Promise.resolve(window.__PR_TEST_SEND(form));
@@ -1321,6 +1289,7 @@
       });
     }
     function finishSent() {
+      const delivered = deliveryKey();
       const keptVan = (state.van || "").trim();
       state = defaultState();
       if (keptVan) state.van = keptVan;
@@ -1331,9 +1300,12 @@
         delete photos[s.id];
         renderSlot(s);
       });
+      try { sessionStorage.removeItem(delivered); } catch (e) {}
+      reportDelivered = false;
       setSendingUi(false);
       setSendStatus("");
       hideError();
+      $("sentBanner").textContent = "Checklist and photos sent to the office. Thank you!";
       $("sentBanner").style.display = "block";
       showStep(1);
       renderList(false);
@@ -1353,37 +1325,250 @@
       if (row.status === "More") return it.item + ": have " + Number(row.actual) + ", listed " + listed + note;
       return "";
     }
+    function checklistItems() {
+      return ITEMS.map(function (it, i) {
+        const row = state.rows[i] || {};
+        const missing = row.actual === "" || row.actual == null || !isFinite(Number(row.actual));
+        return {
+          section: it.section,
+          item: it.item,
+          listed: it.qty,
+          status: row.status || "",
+          actual: missing ? null : Number(row.actual),
+          note: row.note || ""
+        };
+      });
+    }
+    function postJson(body, timeoutMs) {
+      if (window.__PR_TEST_POST) return Promise.resolve(window.__PR_TEST_POST(body));
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeoutMs || 45000);
+      return fetch(STOCK_API_URL, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined,
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(body)
+      }).then(function (response) { return response.text(); }).then(function (text) {
+        try { return JSON.parse(text); } catch (e) { return { ok: false, error: "The office didn't confirm the checklist." }; }
+      }).finally(function () { clearTimeout(timer); });
+    }
     function postChecklist(name, date, van) {
+      return postJson({
+        action: "CHECKLIST",
+        key: CHECKLIST_KEY,
+        mechanic: name,
+        date: date,
+        van: van,
+        items: checklistItems()
+      }, window.__PR_REPORT_TIMEOUT_MS || 45000);
+    }
+    function reportFields(name, date, van) {
+      const lessLines = [];
+      const moreLines = [];
+      ITEMS.forEach(function (it, i) {
+        const phrase = needPhrase(it, state.rows[i] || {});
+        if (!phrase) return;
+        if ((state.rows[i] || {}).status === "Less") lessLines.push(phrase);
+        if ((state.rows[i] || {}).status === "More") moreLines.push(phrase);
+      });
+      return {
+        _subject: "Weekly Van Inventory — " + name + " — " + van + " — " + date,
+        _template: "table",
+        _captcha: "false",
+        Mechanic: name,
+        Date: date,
+        "Van license plate": van,
+        Summary: name + ", van " + van + ", " + date + ". " + lessLines.length + " items short. " + moreLines.length + " over the listed amount.",
+        "What this van needs": lessLines.length ? lessLines.join("\n") : "Nothing short.",
+        "More than listed": moreLines.length ? moreLines.join("\n") : "None"
+      };
+    }
+    async function deliverReport(name, date, van) {
+      const timeout = window.__PR_REPORT_TIMEOUT_MS || 45000;
+      let sheet = { ok: false };
+      let email = { ok: false };
       try {
-        const items = ITEMS.map(function (it, i) {
-          const row = state.rows[i] || {};
-          const missing = row.actual === "" || row.actual == null || !isFinite(Number(row.actual));
-          return {
-            section: it.section,
-            item: it.item,
-            listed: it.qty,
-            status: row.status || "",
-            actual: missing ? null : Number(row.actual),
-            note: row.note || ""
-          };
-        });
-        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-        const timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 20000);
-        fetch(STOCK_API_URL, {
+        sheet = await withTimeout(postChecklist(name, date, van), timeout, "The checklist didn't reach the office in time. Your answers are still saved on this phone. Tap Retry.");
+      } catch (err) {
+        sheet = { ok: false, error: err.message };
+      }
+      if (sheet && sheet.ok === true && sheet.emailed === true) return { ok: true, via: "script" };
+      try {
+        email = await sendReportFormSubmit(name, date, van);
+      } catch (err) {
+        email = { ok: false, error: err.message };
+      }
+      if (email.ok) return { ok: true, via: "formsubmit" };
+      if (sheet && sheet.ok === true && sheet.emailed === false) {
+        return { ok: false, error: "The office email isn't authorized yet. Your answers are still saved on this phone. Tap Retry." };
+      }
+      return { ok: false, error: (email && email.error) || (sheet && (sheet.emailError || sheet.error)) || "The checklist didn't reach the office. Your answers are still saved on this phone. Tap Retry." };
+    }
+    async function sendReportFormSubmit(name, date, van) {
+      if (window.__PR_TEST_REPORT) return Promise.resolve(window.__PR_TEST_REPORT());
+      const data = new FormData();
+      const fields = reportFields(name, date, van);
+      Object.keys(fields).forEach(function (key) { data.append(key, fields[key]); });
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, window.__PR_REPORT_TIMEOUT_MS || 45000);
+      try {
+        const response = await fetch("https://formsubmit.co/ajax/office@powerrooter.com", {
           method: "POST",
-          mode: "no-cors",
-          signal: ctrl ? ctrl.signal : undefined,
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: "CHECKLIST",
-            key: CHECKLIST_KEY,
-            mechanic: name,
-            date: date,
-            van: van,
-            items: items
-          })
-        }).catch(function () {}).then(function () { clearTimeout(timer); });
-      } catch (e) {}
+          headers: { Accept: "application/json" },
+          body: data,
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        const text = await response.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        const success = json && (json.success === true || json.success === "true");
+        if (response.ok && success) return { ok: true };
+      } catch (err) { /* try the form post next */ }
+      finally { clearTimeout(timer); }
+      return sendViaIframe(fields, [], window.__PR_REPORT_TIMEOUT_MS || 45000, "The checklist email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+    }
+    function sentUrl() {
+      if (/^https?:$/.test(location.protocol) && /(^|\.)github\.io$/.test(location.hostname)) return new URL("sent.html", location.href).toString();
+      return "https://powerrooter.github.io/sent.html";
+    }
+    function sendViaIframe(fields, slots, timeoutMs, timeoutMessage) {
+      if (slots.length && !canSetFileInputs()) return Promise.resolve({ ok: false, error: "This browser can't attach the photos." });
+      return new Promise(function (resolve) {
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = "https://formsubmit.co/office@powerrooter.com";
+        form.enctype = "multipart/form-data";
+        form.acceptCharset = "UTF-8";
+        form.style.display = "none";
+        form.target = "sendFrame";
+        const payload = Object.assign({}, fields, { _next: sentUrl() });
+        Object.keys(payload).forEach(function (key) {
+          const input = document.createElement("textarea");
+          input.name = key;
+          input.value = payload[key];
+          form.appendChild(input);
+        });
+        (slots || []).forEach(function (slot) {
+          const photo = photos[slot.id];
+          if (!photo) return;
+          const input = document.createElement("input");
+          input.type = "file";
+          input.name = slot.id;
+          const dt = new DataTransfer();
+          dt.items.add(new File([photo.blob], slot.id + ".jpg", { type: "image/jpeg" }));
+          input.files = dt.files;
+          form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        window.__lastSubmitForm = form;
+        const frame = $("sendFrame");
+        let done = false;
+        const timer = setTimeout(function () { finish({ ok: false, error: timeoutMessage }); }, timeoutMs);
+        function finish(result) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          frame.removeEventListener("load", onLoad);
+          resolve(result);
+        }
+        function onLoad() {
+          try {
+            const href = frame.contentWindow.location.href || "";
+            if (href.indexOf("sent.html") !== -1) finish({ ok: true });
+          } catch (e) { /* still on the email service */ }
+        }
+        frame.addEventListener("load", onLoad);
+        try { form.submit(); }
+        catch (err) { finish({ ok: false, error: timeoutMessage }); }
+      });
+    }
+    function photoFields(name, date, van) {
+      return {
+        _subject: "Van photos — " + name + " — " + van + " — " + date,
+        _template: "table",
+        _captcha: "false",
+        Mechanic: name,
+        Date: date,
+        "Van license plate": van,
+        Summary: "Photos for the checklist already sent to the office."
+      };
+    }
+    function blobToBase64(blob) {
+      return new Promise(function (resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result || "").split(",")[1] || ""); };
+        reader.onerror = function () { reject(new Error("Couldn't read a photo.")); };
+        reader.readAsDataURL(blob);
+      });
+    }
+    async function sendPhotosFormSubmit(name, date, van, slots, timeoutMs) {
+      if (window.__PR_TEST_PHOTOS) return window.__PR_TEST_PHOTOS(slots);
+      if (!slots.length) return { ok: false, error: "No photos." };
+      const data = new FormData();
+      const fields = photoFields(name, date, van);
+      if (/^https?:$/.test(location.protocol)) fields._next = new URL("sent.html", location.href).toString();
+      Object.keys(fields).forEach(function (key) { data.append(key, fields[key]); });
+      slots.forEach(function (slot) {
+        const photo = photos[slot.id];
+        if (!photo) return;
+        data.append(slot.id, new File([photo.blob], slot.id + ".jpg", { type: "image/jpeg" }));
+      });
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeoutMs || window.__PR_PHOTO_TIMEOUT_MS || 120000);
+      try {
+        const response = await fetch("https://formsubmit.co/ajax/office@powerrooter.com", {
+          method: "POST",
+          headers: { Accept: "application/json" },
+          body: data,
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        const text = await response.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        const success = json && (json.success === true || json.success === "true");
+        if (response.ok && success) return { ok: true };
+      } catch (err) { /* try the form post next */ }
+      finally { clearTimeout(timer); }
+      return sendViaIframe(fields, slots, timeoutMs || 120000, "The photos took too long.");
+    }
+    async function sendPhotosBackup(name, date, van, slots, timeoutMs) {
+      const payload = [];
+      for (const slot of slots) {
+        const photo = photos[slot.id];
+        if (!photo) continue;
+        payload.push({ name: slot.id + ".jpg", data: await blobToBase64(photo.blob) });
+      }
+      if (!payload.length) return { ok: false, error: "No photos." };
+      const result = await postJson({
+        action: "EMAIL_PHOTOS",
+        key: CHECKLIST_KEY,
+        mechanic: name,
+        date: date,
+        van: van,
+        photos: payload
+      }, timeoutMs || window.__PR_PHOTO_TIMEOUT_MS || 120000);
+      if (result && result.ok === true && result.emailed !== false) return { ok: true };
+      return { ok: false, error: (result && result.error) || "The office photo email didn't send." };
+    }
+    async function sendPhotos(name, date, van) {
+      const ready = PHOTO_SLOTS.filter(function (slot) { return photos[slot.id] && photos[slot.id].blob; });
+      const missing = PHOTO_SLOTS.filter(function (slot) { return !photos[slot.id] || !photos[slot.id].blob; }).map(function (slot) { return slot.label; });
+      const batchTry = await sendPhotosFormSubmit(name, date, van, ready, window.__PR_PHOTO_TIMEOUT_MS || 120000);
+      const formSubmitDown = !batchTry.ok && (batchTry.error === "The photo service didn't answer." || batchTry.error === "The photos took too long.");
+      let batch = batchTry.ok ? batchTry : await sendPhotosBackup(name, date, van, ready, window.__PR_PHOTO_TIMEOUT_MS || 90000);
+      if (batch.ok && !missing.length) return { ok: true };
+      if (batch.ok) return { ok: false, failed: missing };
+      if (formSubmitDown) return { ok: false, failed: missing.concat(ready.map(function (slot) { return slot.tile || slot.label; })) };
+      const failed = missing.slice();
+      for (const slot of ready) {
+        let one = await sendPhotosFormSubmit(name, date, van, [slot], 25000);
+        if (!one.ok) one = await sendPhotosBackup(name, date, van, [slot], 25000);
+        if (!one.ok) failed.push(slot.tile || slot.label);
+      }
+      if (!failed.length) return { ok: true };
+      return { ok: false, failed: failed };
     }
     function orderChecklistItems(rows) {
       const official = ["300 Machine & Tools", "Hand Machine & Tools", "100 Machine", "Toilet", "Camera & Tools", "Air Tank", "Water Testing", "Drill", "Tubular Piping", "Caps", "Couplings & Elbows", "Miscellaneous", "Registration & Insurance"];

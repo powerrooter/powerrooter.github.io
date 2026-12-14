@@ -1,5 +1,7 @@
 # Update the office stock script
 
+The van checklist now emails the office the counts first, through this script, and then sends the photos. A new Checklist Submissions tab records each report. It only adds that tab and a photo backup email. It does not delete items, the office log, or van checklists. Deploy this version so a failed photo upload can still be emailed from the script. Until you deploy, the counts email already works, and the photo backup shows as unavailable.
+
 Do this so inventory stays behind the office PIN. Until you deploy, the stock page still opens from the current script. After you deploy, a visit without the PIN only returns the van checklist names and quantities. The stock page asks for the PIN saved in the script (Script property `PIN`) and remembers it on this phone. A wrong PIN stays on that screen. The van checklist does not ask for the PIN.
 
 The web address does not change.
