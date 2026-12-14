@@ -1376,7 +1376,7 @@
         date: date,
         van: van,
         items: checklistItems()
-      }, window.__PR_REPORT_TIMEOUT_MS || 45000);
+      }, window.__PR_REPORT_TIMEOUT_MS || 75000);
     }
     function reportFields(name, date, van) {
       const lessLines = [];
@@ -1400,7 +1400,7 @@
       };
     }
     async function deliverReport(name, date, van) {
-      const timeout = window.__PR_REPORT_TIMEOUT_MS || 45000;
+      const timeout = window.__PR_REPORT_TIMEOUT_MS || 75000;
       let sheet = { ok: false };
       let email = { ok: false };
       try {
@@ -1441,7 +1441,7 @@
         if (response.ok && success) return { ok: true };
       } catch (err) { /* try the form post next */ }
       finally { clearTimeout(timer); }
-      return sendViaIframe(fields, [], window.__PR_REPORT_TIMEOUT_MS || 45000, "The checklist email didn't finish. Your answers are still saved on this phone. Tap Retry.");
+      return sendViaIframe(fields, [], window.__PR_REPORT_TIMEOUT_MS || 75000, "The checklist email didn't finish. Your answers are still saved on this phone. Tap Retry.");
     }
     function sentUrl() {
       if (/^https?:$/.test(location.protocol) && /(^|\.)github\.io$/.test(location.hostname)) return new URL("sent.html", location.href).toString();
