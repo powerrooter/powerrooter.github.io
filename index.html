@@ -282,6 +282,7 @@
     }
     button:disabled { opacity: .5; }
     #sentBanner { display: none; background: #e7f6ee; border: 1px solid var(--green); color: var(--green); border-radius: 14px; padding: 12px; margin-bottom: 12px; font-weight: 800; }
+    #recheckBanner { background: var(--red-pale); border: 1px solid var(--red); color: var(--red-dark); border-radius: 14px; padding: 12px; margin-bottom: 12px; font-weight: 700; }
     .panel { display: none; }
     .panel.on { display: block; }
     .dock {
@@ -375,6 +376,7 @@
   </header>
   <div class="wrap">
     <div id="sentBanner">Checklist and photos sent to the office. Thank you!</div>
+    <div id="recheckBanner" hidden>Some saved answers could not be matched to the current list and were left off. Please check each item.</div>
     <section class="panel" data-step="1">
       <h2>Van &amp; mechanic</h2>
       <div class="meta">
@@ -471,26 +473,70 @@
     function load() {
       try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; }
     }
-    function save(state) { localStorage.setItem(KEY, JSON.stringify(state)); }
+    function itemId(it) { return String(it.section || "") + "\n" + String(it.item || ""); }
+    function blankRow() { return { status: "", actual: "", note: "" }; }
+    function rowFrom(saved) {
+      if (!saved || typeof saved !== "object") return blankRow();
+      return {
+        status: saved.status || "",
+        actual: saved.actual == null ? "" : String(saved.actual),
+        note: saved.note || ""
+      };
+    }
+    function rowHasAnswer(row) {
+      return !!(row && (row.status || row.note || (row.actual !== "" && row.actual != null)));
+    }
+    function restoreAnswers(saved) {
+      const rows = ITEMS.map(() => blankRow());
+      let unmatched = false;
+      const answers = saved && saved.answers && typeof saved.answers === "object" && !Array.isArray(saved.answers) ? saved.answers : null;
+      if (answers) {
+        const known = {};
+        ITEMS.forEach((it) => { known[itemId(it)] = true; });
+        ITEMS.forEach((it, i) => { if (answers[itemId(it)]) rows[i] = rowFrom(answers[itemId(it)]); });
+        Object.keys(answers).forEach((id) => {
+          if (!known[id] && rowHasAnswer(rowFrom(answers[id]))) unmatched = true;
+        });
+      } else if (saved && Array.isArray(saved.rows) && saved.rows.some((row) => rowHasAnswer(rowFrom(row)))) {
+        unmatched = true;
+      }
+      return { rows: rows, unmatched: unmatched };
+    }
+    function save(state) {
+      const answers = {};
+      ITEMS.forEach((it, i) => {
+        const row = rowFrom(state.rows[i]);
+        if (rowHasAnswer(row)) answers[itemId(it)] = row;
+      });
+      localStorage.setItem(KEY, JSON.stringify({
+        name: state.name || "",
+        date: state.date || "",
+        van: state.van || "",
+        answers: answers
+      }));
+    }
     function defaultState() {
       return {
         name: PARAM_MECHANIC || "",
         date: todayET(),
         van: PARAM_VAN || "",
-        rows: ITEMS.map(() => ({ status: "", actual: "", note: "" }))
+        rows: ITEMS.map(() => blankRow())
       };
     }
-    let state = Object.assign(defaultState(), load());
-    if (!state.rows || state.rows.length !== ITEMS.length) {
-      const fresh = defaultState();
-      state.rows = fresh.rows.map((row, i) => state.rows && state.rows[i] ? state.rows[i] : row);
-    }
+    const savedDraft = load();
+    const restored = restoreAnswers(savedDraft);
+    let state = defaultState();
+    state.name = PARAM_MECHANIC || (savedDraft && savedDraft.name) || "";
+    state.van = PARAM_VAN || (savedDraft && savedDraft.van) || "";
+    state.rows = restored.rows;
+    let recheckAnswers = restored.unmatched;
     if (PARAM_MECHANIC) state.name = PARAM_MECHANIC;
     if (PARAM_VAN) state.van = PARAM_VAN;
     if (JUST_SENT) {
       const keptVan = state.van;
       state = defaultState();
       if (keptVan) state.van = keptVan;
+      recheckAnswers = false;
     }
     state.date = todayET();
     save(state);
@@ -1611,9 +1657,20 @@
     }
     function applyChecklistItems(next) {
       const prev = {};
-      ITEMS.forEach((it, i) => { prev[it.section + "\n" + it.item] = state.rows[i] || { status: "", actual: "", note: "" }; });
+      ITEMS.forEach((it, i) => { prev[itemId(it)] = rowFrom(state.rows[i]); });
+      const nextIds = {};
+      next.forEach((it) => { nextIds[itemId(it)] = true; });
+      let dropped = false;
+      Object.keys(prev).forEach((id) => {
+        if (!nextIds[id] && rowHasAnswer(prev[id])) dropped = true;
+      });
       ITEMS = next;
-      state.rows = ITEMS.map((it) => prev[it.section + "\n" + it.item] || { status: "", actual: "", note: "" });
+      state.rows = ITEMS.map((it) => rowFrom(prev[itemId(it)]));
+      if (dropped) {
+        recheckAnswers = true;
+        const banner = $("recheckBanner");
+        if (banner) banner.hidden = false;
+      }
       save(state);
       renderList(true);
       if (step === 4) renderReview();
@@ -1692,6 +1749,10 @@
     });
     renderList(false);
     showStep(1);
+    if (recheckAnswers) {
+      const banner = $("recheckBanner");
+      if (banner) banner.hidden = false;
+    }
     if (JUST_SENT) {
       $("sentBanner").style.display = "block";
       try {
